@@ -558,7 +558,7 @@ function dashboardHTML(){const d=studentData(),done=d.completed.length,total=cha
  <div class="footer-note">Edura AI v2.0 · Cloud Learning</div>`}
 function formatTime(s){let h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return [h,m,sec].map(x=>String(x).padStart(2,"0")).join(":")}
 function updateTimer(){let el=document.getElementById("timerDisplay");if(el)el.textContent=formatTime(timerSeconds)}
-function startTimer(){if(timerInterval)return;timerInterval=setInterval(()=>{timerSeconds++;studentData().studySeconds++;if(timerSeconds%10===0)saveState();updateTimer()},1000)}
+function startTimer(){if(timerInterval)return;timerInterval=setInterval(()=>{timerSeconds++;const d=studentData();d.studySeconds++;const day=readingDate();d.studyDays??={};d.studyDays[day]=(d.studyDays[day]||0)+1;if(timerSeconds%10===0)saveState();updateTimer()},1000)}
 function pauseTimer(){if(timerInterval){clearInterval(timerInterval);timerInterval=null;saveState();}}
 function resetTimer(){pauseTimer();timerSeconds=0;updateTimer()}
 function scienceHTML(){const tree=curriculum.stage7;const d=studentData();let lesson=lessons[currentChapter];let unit=tree.units.find(u=>u.chapters.some(ch=>ch[0]===currentChapter));if(!lesson){return scienceDirectoryHTML(currentChapter,unit)}
@@ -725,7 +725,7 @@ async function api(path,body,method='POST'){
 const cloudTab=sessionStorage.getItem('edura-tab')||crypto.randomUUID();sessionStorage.setItem('edura-tab',cloudTab);
 function cacheKey(){return 'edura-v2:'+cloudSession.user.id+':'+cloudTab}
 function cloudSave(){if(!cloudReady)return;cloudDirty=true;try{localStorage.setItem(cacheKey(),JSON.stringify({revision:cloudRevision,data:studentData()}))}catch(e){status('本地备份失败，请保持页面打开')};clearTimeout(cloudDebounce);cloudDebounce=setTimeout(cloudSync,1200);}
-function pack(d){return {learning_progress:{completed:d.completed,writtenAnswers:d.writtenAnswers||{}},quiz_records:{answers:d.answers,attempts:d.attempts},wrong_answers:d.wrong,reading_records:d.reading||blank().reading,study_activity:{studySeconds:d.studySeconds}}}
+function pack(d){return {learning_progress:{completed:d.completed,writtenAnswers:d.writtenAnswers||{}},quiz_records:{answers:d.answers,attempts:d.attempts},wrong_answers:d.wrong,reading_records:d.reading||blank().reading,study_activity:{studySeconds:d.studySeconds,studyDays:d.studyDays||{}}}}
 function unpack(x){return {...blank(),...x.learning_progress,...x.quiz_records,wrong:x.wrong_answers||[],reading:x.reading_records||blank().reading,...x.study_activity}}
 async function refreshAuth(){if(cloudSession.expires_at*1000-Date.now()<60000){const d=await api('/auth/v1/token?grant_type=refresh_token',{refresh_token:cloudSession.refresh_token});cloudSession=d;}}
 async function cloudSync(){if(!cloudReady||cloudBusy||cloudConflict)return;cloudBusy=true;try{
@@ -764,9 +764,36 @@ async function cloudLogin(e){e.preventDefault();const f=e.target;try{
  }catch(err){cloudReady=false;cloudSession=null;document.getElementById('loginError').textContent=err.message;status('登录未完成')}}
 async function cloudLogout(){if(cloudBusy){alert('正在同步，请稍后退出');return}pauseTimer();await cloudSync();if(cloudDirty||cloudConflict){alert('仍有未同步记录，请先解决同步问题或导出备份。');return}try{await api('/auth/v1/logout',{})}catch(e){}cloudReady=false;cloudSession=null;cloudProfile=null;updateIdentity();appState={students:{}};document.getElementById('loginBox').hidden=false;document.getElementById('content').innerHTML='';status('已退出')}
 changeStudent=()=>{};
-teacherHTML=()=>cloudProfile?.role==='teacher'?`<h1>教师管理端</h1><div class="panel"><p>新学生用用户名和密码登录。原有邮箱账号可以继续使用。</p><form class="teacher-form" onsubmit="manageStudent(event)"><select name="action" class="pill"><option value="create">创建学生</option><option value="reset">重设密码</option><option value="disable">停用学生</option><option value="enable">启用学生</option></select><p><input name="username" placeholder="用户名（创建时必填）"><input name="password" placeholder="初始／新密码，至少12位" type="password" autocomplete="new-password"><input name="user_id" placeholder="学生 UUID（管理时必填）"></p><button class="btn">执行</button></form><p id="manageResult" role="status"></p><button class="btn secondary" onclick="loadStudents()">刷新学生与进度</button><h2>学生名单</h2><div id="studentsCloud" aria-live="polite"></div></div>`:'<p>仅教师可访问。</p>';
-async function manageStudent(e){e.preventDefault();const body=Object.fromEntries(new FormData(e.target));try{if(body.action==='create'){body.username=body.username.trim().toLowerCase();body.email=studentEmail(body.username);}if(['create','reset'].includes(body.action)&&body.password.length<12)throw Error('密码至少需要 12 位');await refreshAuth();const r=await api('/functions/v1/manage-students',body);document.getElementById('manageResult').textContent='完成：'+JSON.stringify(r);e.target.password.value='';await loadStudents()}catch(e){document.getElementById('manageResult').textContent=e.message}}
-async function loadStudents(){try{await refreshAuth();const users=await api('/rest/v1/profiles?role=eq.student&select=id,username,full_name&order=username.asc,id.asc',null,'GET');const progress=await api('/rest/v1/learning_progress?record_key=eq.edura-v2&select=user_id,data',null,'GET');document.getElementById('studentsCloud').innerHTML=users.map(u=>`<p>${esc(u.username)} · ${esc(u.id)} · 已完成 ${progress.find(p=>p.user_id===u.id)?.data?.completed?.length||0}/47</p>`).join('')||'暂无学生'}catch(e){document.getElementById('studentsCloud').textContent=e.message}}
+teacherHTML=()=>cloudProfile?.role==='teacher'?`<h1>教师管理端</h1><div class="panel"><p>新学生用用户名和密码登录。原有邮箱账号可以继续使用。</p><form class="teacher-form" onsubmit="manageStudent(event)"><select name="action" class="pill" onchange="studentAction(this.form)"><option value="create">创建学生</option><option value="reset">重设密码</option><option value="disable">停用学生</option><option value="enable">启用学生</option></select><p><input name="username" placeholder="用户名（创建时必填）"><input name="password" placeholder="初始／新密码，至少12位" type="password" autocomplete="new-password"><select name="user_id" aria-label="选择学生" hidden disabled><option value="">选择学生</option></select></p><button class="btn">执行</button></form><p id="manageResult" role="status"></p><button class="btn secondary" onclick="loadStudents()">刷新学生与进度</button><h2>学生名单</h2><div id="studentsCloud" aria-live="polite"></div></div>`:'<p>仅教师可访问。</p>';
+function studentAction(form){
+ const action=form.elements.namedItem('action').value;
+ for(const [name,show] of Object.entries({username:action==='create',password:['create','reset'].includes(action),user_id:action!=='create'})){
+  const field=form.elements.namedItem(name);field.hidden=!show;field.disabled=!show;field.required=show;
+ }
+}
+async function manageStudent(e){e.preventDefault();const body=Object.fromEntries(new FormData(e.target));try{if(body.action==='create'){body.username=body.username.trim().toLowerCase();body.email=studentEmail(body.username);}if(['create','reset'].includes(body.action)&&body.password.length<12)throw Error('密码至少需要 12 位');await refreshAuth();const r=await api('/functions/v1/manage-students',body);document.getElementById('manageResult').textContent='完成：'+JSON.stringify(r);e.target.password.value='';await loadStudents()}catch(e){document.getElementById('manageResult').textContent=e.message==='Teacher required'?'服务器未能确认教师权限。请核对当前账号 UID 对应的 profiles.role 是否为 teacher。':e.message}}
+async function loadStudents(){
+ const target=document.getElementById('studentsCloud');
+ if(!target||cloudProfile?.role!=='teacher')return;
+ try{
+  await refreshAuth();
+  const users=(await api('/rest/v1/profiles?role=eq.student&select=id,username,full_name&order=username.asc,id.asc',null,'GET')).filter(u=>u.username?.trim()||u.full_name?.trim());
+  const sections=await Promise.allSettled(['learning_progress','reading_records','study_activity'].map(table=>api('/rest/v1/'+table+'?record_key=eq.edura-v2&select=user_id,data',null,'GET')));
+  if(!target.isConnected)return;
+  const picker=document.querySelector('.teacher-form [name="user_id"]');
+  const previous=picker.value;
+  picker.replaceChildren(new Option('选择学生',''),...users.map(u=>new Option(u.username||u.full_name,u.id)));
+  if(users.some(u=>u.id===previous))picker.value=previous;
+  const data=(index,id)=>sections[index].status==='fulfilled'?sections[index].value.find(row=>row.user_id===id)?.data:null;
+  target.innerHTML=users.map(u=>{
+   const progress=data(0,u.id),reading=data(1,u.id),activity=data(2,u.id),today=readingDate();
+   const done=progress?.completed||[];
+   const seconds=activity?.studyDays?.[today]||0;
+   const duration=Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
+   return `<details class="panel"><summary><b>${esc(u.full_name||u.username)}</b> · 账号 ${esc(u.username||'未设置')} · ${sections[0].status==='fulfilled'?done.length+'/47':'进度暂不可用'}</summary><p>密码 ••••••••（可重设）</p><p>今日学习计时 · ${sections[2].status==='fulfilled'?duration:'暂不可用'}</p><p>今日阅读 · ${sections[1].status!=='fulfilled'?'暂不可用':reading?.completedDates?.[today]?'已完成':'未记录'}</p><p>累计阅读天数 · ${sections[1].status==='fulfilled'?Object.keys(reading?.completedDates||{}).length:'暂不可用'}</p><p>已完成章节 · ${esc(done.join('、')||'暂无')}</p></details>`;
+  }).join('')||'暂无已设置资料的学生账号';
+ }catch(e){if(target.isConnected)target.textContent='名单加载失败：'+e.message;}
+}
 clearCurrentStudent=()=>{if(confirm('清空当前账号学习记录？此变更将同步到其他设备。')){appState.students[currentStudent]=blank();cloudSave();render()}};
 document.body.insertAdjacentHTML('beforeend',`<style>.teacher-form p{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px}.teacher-form input,#loginBox input{box-sizing:border-box;min-width:0;font-size:16px;padding:12px;border:1px solid #a8b6c8;border-radius:10px}.teacher-form .btn,#conflictBox .btn{min-height:44px;margin:4px}.top-actions{flex-wrap:wrap}.top-actions button{white-space:nowrap}#cloudStatus,#studentsCloud{overflow-wrap:anywhere}#conflictBox{max-height:55dvh;overflow:auto}@media(max-width:760px){#cloudStatus{font-size:.8rem}.teacher-form select{max-width:100%}}#loginBox{position:fixed;inset:0;background:#eef3ed;z-index:9999;overflow:auto;padding:10vh 10%}#loginBox[hidden],#conflictBox[hidden]{display:none}#loginBox input{display:block;margin:16px 0;padding:12px;width:100%;max-width:400px}#conflictBox{position:fixed;bottom:15px;left:5%;right:5%;background:#fff3cd;padding:20px;z-index:10000;border:2px solid #af8425}</style><section id="loginBox"><h1>Edura AI v2.0</h1><p>Cloud Learning · 学生可用用户名登录。原有账号仍可用邮箱登录。</p><form onsubmit="cloudLogin(event)"><input name="email" type="text" required autocomplete="username" autocapitalize="none" placeholder="用户名或邮箱"><input name="password" type="password" required autocomplete="current-password" placeholder="密码"><button class="btn">登录</button></form><p id="loginError" role="alert"></p></section><section id="conflictBox" hidden><b>另一设备已更新记录。两份记录不会自动合并。</b><p>选择时会在此浏览器保留最近一次冲突的两份记录。也可以手动下载。</p><button class="btn secondary" onclick="downloadCloudBackup()">下载两份备份</button><button class="btn" onclick="resolveCloud(false)">使用云端版本</button><button class="btn danger" onclick="resolveCloud(true)">用本机版本覆盖（确认选择）</button></section>`);
 updateIdentity();setInterval(()=>cloudSync(),20000);document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseTimer();else cloudSync()});window.addEventListener('beforeunload',e=>{if(cloudDirty||cloudBusy){e.preventDefault();e.returnValue=''}});
