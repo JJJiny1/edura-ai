@@ -526,12 +526,12 @@ function saveState(){cloudSave();}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function toggleSidebar(){document.getElementById("sidebar").classList.toggle("open")}
 function changeStudent(name){resetTimer();currentStudent=name;document.getElementById("profileName").textContent=name;render()}
-function setView(view){currentView=view;document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===view));document.getElementById("sidebar").classList.remove("open");render();if(view==="teacher"&&cloudProfile?.role==="teacher")loadStudents()}
+function setView(view){currentView=view;document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===view));document.getElementById("sidebar").classList.remove("open");render();if((view==="teacher"||view==="progress")&&cloudProfile?.role==="teacher")loadStudents()}
 document.querySelectorAll(".nav button").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
 function setChapter(id){currentChapter=id;activeTab="learn";setView("science");window.scrollTo(0,0)}
 function setTab(tab){activeTab=tab;render()}
-function render(){const names={dashboard:"学习首页",science:"Science 科学",english:"English 英语",wrongbook:"错题本",progress:"学习报告",teacher:"教师管理端",resources:"教材资源"};document.getElementById("crumbText").textContent=names[currentView]||"学习首页";document.getElementById("profileName").textContent=currentStudent;
- const c=document.getElementById("content");if(currentView==="dashboard")c.innerHTML=dashboardHTML();else if(currentView==="science")c.innerHTML=scienceHTML();else if(currentView==="english")c.innerHTML=englishHTML();else if(currentView==="wrongbook")c.innerHTML=wrongbookHTML();else if(currentView==="progress")c.innerHTML=progressHTML();else if(currentView==="teacher")c.innerHTML=teacherHTML();else if(currentView==="resources")c.innerHTML=resourcesHTML();
+function render(){const names={dashboard:"学习首页",science:"Science 科学",english:"English 英语",wrongbook:"错题本",progress:"学习报告",teacher:"教师管理端",resources:"教材资源"};document.getElementById("crumbText").textContent=currentView==="progress"&&cloudProfile?.role==="teacher"?"学生学习报告":names[currentView]||"学习首页";document.getElementById("profileName").textContent=currentStudent;
+ const c=document.getElementById("content");if(currentView==="dashboard")c.innerHTML=dashboardHTML();else if(currentView==="science")c.innerHTML=scienceHTML();else if(currentView==="english")c.innerHTML=englishHTML();else if(currentView==="wrongbook")c.innerHTML=wrongbookHTML();else if(currentView==="progress")c.innerHTML=cloudProfile?.role==="teacher"?studentReportsHTML():progressHTML();else if(currentView==="teacher")c.innerHTML=teacherHTML();else if(currentView==="resources")c.innerHTML=resourcesHTML();
  if(currentView==="science" && activeTab==="learn")initTeaching();
 }
 function dashboardHTML(){const d=studentData(),done=d.completed.length,total=chapterTotal,percent=Math.round(done/total*100),mins=Math.floor(d.studySeconds/60);return `
@@ -734,7 +734,7 @@ async function cloudSync(){if(!cloudReady||cloudBusy||cloudConflict)return;cloud
  if(r.conflict){pauseTimer();cloudConflict=r;document.getElementById('conflictBox').hidden=false;status('同步冲突：请保留备份后选择版本');return;}
  const changed=cloudRevision!==r.revision;cloudRevision=r.revision;
  if(wasDirty){if(JSON.stringify(studentData())===snap){cloudDirty=false;localStorage.removeItem(cacheKey());}else cloudSave();}
- else if(changed&&!cloudDirty&&JSON.stringify(studentData())===snap){appState.students[currentStudent]=unpack(r.payload);if(currentView!=='teacher'&&!document.activeElement?.matches('input,textarea,select'))render();}
+ else if(changed&&!cloudDirty&&JSON.stringify(studentData())===snap){appState.students[currentStudent]=unpack(r.payload);if(!['teacher','progress'].includes(currentView)&&!document.activeElement?.matches('input,textarea,select'))render();}
  status(cloudDirty?'有待同步记录':'已同步');
  }catch(e){status('未同步：'+e.message)}finally{cloudBusy=false}}
 function downloadCloudBackup(){if(!cloudSession)return;const saved=cloudConflict?JSON.stringify({local:studentData(),remote:cloudConflict,revision:cloudRevision},null,2):localStorage.getItem(cacheKey()+':conflict');if(!saved){alert('此页面没有冲突备份');return}const b=new Blob([saved],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='edura-conflict-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
@@ -754,6 +754,8 @@ function updateIdentity(){
  document.getElementById('profileAvatar').textContent=cloudProfile?(teacher?'T':'S'):'—';
  document.getElementById('profileName').textContent=cloudProfile?.username||'尚未登录';
  document.querySelector('[data-view="teacher"]').hidden=!teacher;
+ const report=document.querySelector('[data-view="progress"]');
+ report.lastChild.textContent=teacher?' 学生学习报告':' 学习报告';
 }
 async function cloudLogin(e){e.preventDefault();const f=e.target;try{
  status('正在登录');cloudSession=await api('/auth/v1/token?grant_type=password',{email:f.email.value.includes('@')?f.email.value.trim():studentEmail(f.email.value),password:f.password.value});
@@ -772,6 +774,9 @@ function studentAction(form){
  }
 }
 async function manageStudent(e){e.preventDefault();const body=Object.fromEntries(new FormData(e.target));try{if(body.action==='create'){body.username=body.username.trim().toLowerCase();body.email=studentEmail(body.username);}if(['create','reset'].includes(body.action)&&body.password.length<12)throw Error('密码至少需要 12 位');await refreshAuth();const r=await api('/functions/v1/manage-students',body);document.getElementById('manageResult').textContent='完成：'+JSON.stringify(r);e.target.password.value='';await loadStudents()}catch(e){document.getElementById('manageResult').textContent=e.message==='Teacher required'?'服务器未能确认教师权限。请核对当前账号 UID 对应的 profiles.role 是否为 teacher。':e.message}}
+function studentReportsHTML(){
+ return '<h1>学生学习报告</h1><div class="panel"><p>选择学生，查看科学进度与每日阅读记录。</p><button class="btn secondary" onclick="loadStudents()">刷新报告</button><div id="studentsCloud" aria-live="polite">正在加载…</div></div>';
+}
 async function loadStudents(){
  const target=document.getElementById('studentsCloud');
  if(!target||cloudProfile?.role!=='teacher')return;
@@ -781,16 +786,20 @@ async function loadStudents(){
   const sections=await Promise.allSettled(['learning_progress','reading_records','study_activity'].map(table=>api('/rest/v1/'+table+'?record_key=eq.edura-v2&select=user_id,data',null,'GET')));
   if(!target.isConnected)return;
   const picker=document.querySelector('.teacher-form [name="user_id"]');
+  if(picker){
   const previous=picker.value;
   picker.replaceChildren(new Option('选择学生',''),...users.map(u=>new Option(u.username||u.full_name,u.id)));
   if(users.some(u=>u.id===previous))picker.value=previous;
+  }
   const data=(index,id)=>sections[index].status==='fulfilled'?sections[index].value.find(row=>row.user_id===id)?.data:null;
   target.innerHTML=users.map(u=>{
    const progress=data(0,u.id),reading=data(1,u.id),activity=data(2,u.id),today=readingDate();
    const done=progress?.completed||[];
+   const articles=Object.entries(reading?.results||{}).sort((a,b)=>String(b[1]?.lastDate||'').localeCompare(String(a[1]?.lastDate||'')));
+   const history=articles.map(([id,item])=>'<li>'+esc(readingBank.find(article=>article.id===id)?.title||id)+' · '+esc(item?.lastDate||'日期未记录')+'</li>').join('');
    const seconds=activity?.studyDays?.[today]||0;
    const duration=Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
-   return `<details class="panel"><summary><b>${esc(u.full_name||u.username)}</b> · 账号 ${esc(u.username||'未设置')} · ${sections[0].status==='fulfilled'?done.length+'/47':'进度暂不可用'}</summary><p>密码 ••••••••（可重设）</p><p>今日学习计时 · ${sections[2].status==='fulfilled'?duration:'暂不可用'}</p><p>今日阅读 · ${sections[1].status!=='fulfilled'?'暂不可用':reading?.completedDates?.[today]?'已完成':'未记录'}</p><p>累计阅读天数 · ${sections[1].status==='fulfilled'?Object.keys(reading?.completedDates||{}).length:'暂不可用'}</p><p>已完成章节 · ${esc(done.join('、')||'暂无')}</p></details>`;
+   return `<details class="panel"><summary><b>${esc(u.full_name||u.username)}</b> · 账号 ${esc(u.username||'未设置')} · ${sections[0].status==='fulfilled'?done.length+'/47':'进度暂不可用'}</summary>${currentView==='teacher'?'<p>密码 ••••••••（可重设）</p>':''}<p>今日学习计时 · ${sections[2].status==='fulfilled'?duration:'暂不可用'}</p><p>今日阅读 · ${sections[1].status!=='fulfilled'?'暂不可用':reading?.completedDates?.[today]?'已完成':'未记录'}</p><p>累计阅读天数 · ${sections[1].status==='fulfilled'?Object.keys(reading?.completedDates||{}).length:'暂不可用'}</p><p>已完成章节 · ${esc(done.map(id=>lessons[id]?id+' '+lessons[id].title:id).join('、')||'暂无')}</p><h3>阅读记录</h3>${history?'<ul>'+history+'</ul>':'<p>暂无文章记录</p>'}</details>`;
   }).join('')||'暂无已设置资料的学生账号';
  }catch(e){if(target.isConnected)target.textContent='名单加载失败：'+e.message;}
 }
